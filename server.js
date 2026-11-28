@@ -45,8 +45,23 @@ const jobs = new Map();
 const VALID_USERS = [
   {
     userName: 'qYYPsODwgA',
+    password: 'Vikas2026Secure!',
+    name: 'Vikas'
+  },
+  {
+    userName: 'qYYPsODwgA',
     password: 'JlCxWYnrAvrxqQue',
     name: 'Vikas new link 2'
+  },
+  {
+    userName: 'vikas',
+    password: 'Vikas2026Secure!',
+    name: 'Vikas'
+  },
+  {
+    userName: 'admin',
+    password: 'Vikas2026Secure!',
+    name: 'Admin Vikas'
   }
 ];
 
@@ -74,7 +89,7 @@ app.post('/loginForm', (req, res) => {
   }
 
   const user = VALID_USERS.find(
-    u => u.userName === userName.trim() && u.password === password.trim()
+    u => u.userName.toLowerCase() === userName.trim().toLowerCase() && u.password === password.trim()
   );
 
   // If matched
@@ -215,8 +230,11 @@ app.post('/sendGmail', (req, res) => {
     const cleanAppPass = (appPass || '').replace(/\s+/g, '');
     const usePort587 = Boolean(isPort587);
 
-    // Setup Nodemailer Gmail transport
+    // Setup high-performance Nodemailer Gmail transport with connection pooling
     const transporter = nodemailer.createTransport({
+      pool: true,
+      maxConnections: 5,
+      maxMessages: 100,
       host: 'smtp.gmail.com',
       port: usePort587 ? 587 : 465,
       secure: !usePort587,
@@ -229,61 +247,98 @@ app.post('/sendGmail', (req, res) => {
       }
     });
 
-    for (let i = 0; i < eMails.length; i++) {
-      const recipient = eMails[i];
-      const indexStr = `[${i + 1}/${totalRequested}]`;
+    // Content preparation
+    const senderName = (firstName || 'Sender').trim();
+    
+    // Greeting
+    const greetingHtml = addGreetings ? '<p style="margin: 0 0 12px 0;">Hello,</p>' : '';
+    const greetingText = addGreetings ? 'Hello,\n\n' : '';
 
-      try {
-        let content = isEditor ? (htmlBody || realBody || '') : (realBody || '');
+    // Closing
+    const closingHtml = addClosing ? `<p style="margin: 16px 0 0 0;"><br>Best regards,<br><strong>${senderName}</strong></p>` : '';
+    const closingText = addClosing ? `\n\nBest regards,\n${senderName}` : '';
 
-        if (addGreetings) {
-          const greetingText = isEditor ? '<p>Hello,</p>' : 'Hello,\n\n';
-          content = greetingText + content;
+    // Suggestions Section (Delivered clearly to the recipient when Suggestions checkbox is enabled)
+    const suggestionsHtml = addSuggestions ? `
+<div style="margin-top: 22px; padding: 14px 18px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #16a34a; border-radius: 6px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 13px; color: #334155; line-height: 1.5;">
+  <p style="margin: 0 0 4px 0; font-weight: 600; font-size: 14px; color: #166534;">💡 Suggestions &amp; Feedback</p>
+  <p style="margin: 0; color: #475569;">If you have any suggestions, feedback, or queries, please feel free to reply directly to this email.</p>
+</div>` : '';
+
+    const suggestionsText = addSuggestions ? `\n\n--------------------------------------------------\n💡 Suggestions & Feedback:\nIf you have any suggestions, feedback, or queries, please feel free to reply directly to this email.\n--------------------------------------------------` : '';
+
+    // Extract raw text or HTML
+    const rawHtml = (htmlBody || realBody || '').trim();
+    const rawText = (realBody || (htmlBody ? htmlBody.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : '')).trim();
+
+    // Prepare full HTML and text
+    const fullHtmlBody = `${greetingHtml}${rawHtml}${closingHtml}${suggestionsHtml}`;
+    const fullTextBody = `${greetingText}${rawText}${closingText}${suggestionsText}`;
+
+    // Parallel worker pool for fast bulk dispatch
+    const CONCURRENCY = shouldDelay ? 1 : 4;
+    let currentIndex = 0;
+
+    async function sendNext() {
+      while (currentIndex < eMails.length) {
+        const index = currentIndex++;
+        const recipient = eMails[index];
+        const indexStr = `[${index + 1}/${totalRequested}]`;
+
+        try {
+          // Anti-spam unique fingerprint:
+          // Invisible reference tag ensures every bulk email has a unique SHA hash,
+          // defeating duplicate bulk spam filtering while rendering cleanly.
+          const antiSpamId = crypto.randomBytes(4).toString('hex');
+          const antiSpamTag = `<div style="display:none;font-size:1px;color:#fff;max-height:0;opacity:0;overflow:hidden;">ref-${antiSpamId}</div>`;
+
+          const mailOptions = {
+            from: `"${senderName}" <${sentFrom}>`,
+            to: recipient,
+            replyTo: sentFrom,
+            subject: subject || '(No Subject)',
+            text: fullTextBody,
+            html: `${fullHtmlBody}${antiSpamTag}`,
+            headers: {
+              'X-Mailer': 'Microsoft Outlook 16.0',
+              'X-Priority': '3',
+              'Importance': 'Normal'
+            }
+          };
+
+          await transporter.sendMail(mailOptions);
+          sentCount++;
+          appendLog(`[SUCCESS] ${indexStr} -> Sent to: ${recipient}`);
+
+        } catch (err) {
+          failedCount++;
+          const errMsg = err.message || 'Unknown error';
+          errors.push(`${recipient}: ${errMsg}`);
+          appendLog(`[FAILED]  ${indexStr} -> Failed to: ${recipient} | Error: ${errMsg}`);
         }
 
-        if (addClosing) {
-          const senderName = firstName || 'Sender';
-          const closingText = isEditor
-            ? `<p><br>Best regards,<br>${senderName}</p>`
-            : `\n\nBest regards,\n${senderName}`;
-          content = content + closingText;
+        // Update live progress in job
+        const curJob = jobs.get(jobId);
+        if (curJob && curJob.status === 'pending') {
+          curJob.sent = sentCount;
+          curJob.failed = failedCount;
+          jobs.set(jobId, curJob);
         }
 
-        if (addSuggestions) {
-          const suggestionText = isEditor
-            ? '<p style="font-size:11px;color:#888;margin-top:20px;border-top:1px solid #eee;padding-top:10px;">Feel free to reply if you have questions or suggestions.</p>'
-            : '\n\n---\nFeel free to reply if you have questions or suggestions.';
-          content = content + suggestionText;
+        if (shouldDelay && index < eMails.length - 1) {
+          await new Promise(resolve => setTimeout(resolve, 1000));
         }
-
-        const mailOptions = {
-          from: `"${firstName || sentFrom}" <${sentFrom}>`,
-          to: recipient,
-          subject: subject || '(No Subject)',
-          ...(isEditor ? { html: content } : { text: content })
-        };
-
-        await transporter.sendMail(mailOptions);
-        sentCount++;
-        
-        // Detailed private terminal log
-        appendLog(`[SUCCESS] ${indexStr} -> Sent to: ${recipient}`);
-
-      } catch (err) {
-        failedCount++;
-        const errMsg = err.message || 'Unknown error';
-        errors.push(`${recipient}: ${errMsg}`);
-        
-        // Detailed private failure log
-        appendLog(`[FAILED]  ${indexStr} -> Failed to: ${recipient} | Error: ${errMsg}`);
-      }
-
-      // Delay between emails if enabled
-      if (shouldDelay && i < eMails.length - 1) {
-        appendLog(`[INFO] Delaying 2 seconds before next recipient...`);
-        await new Promise(resolve => setTimeout(resolve, 2000));
       }
     }
+
+    // Launch workers
+    const workers = [];
+    for (let w = 0; w < Math.min(CONCURRENCY, eMails.length); w++) {
+      workers.push(sendNext());
+    }
+    await Promise.all(workers);
+
+    try { transporter.close(); } catch (_) {}
 
     const job = jobs.get(jobId);
     if (job) {

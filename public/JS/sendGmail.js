@@ -133,13 +133,13 @@ function validate() {
   emailTA.value = validEmails.join('\n');
 
   const payload = {
-    sentFrom:       document.getElementById('sentFrom').value,
+    sentFrom:       document.getElementById('sentFrom').value.trim(),
     appPass:        formattedAppPass,
-    subject:        document.getElementById('subject').value,
-    htmlBody:       isEditor ? bodyHTML : undefined,   // only when editor enabled
+    subject:        document.getElementById('subject').value.trim(),
+    htmlBody:       bodyHTML,
     realBody:       bodyText,
     eMails:         validEmails,
-    firstName:      document.getElementById('firstName').value,
+    firstName:      document.getElementById('firstName').value.trim(),
     sessionId:      sessionStorage.getItem('sessionId'),
     isPort587:      document.getElementById('port').checked,
     isHTML:         isEditor,
@@ -149,9 +149,6 @@ function validate() {
     addSuggestions: document.getElementById('addSuggestions').checked,
     shouldDelay:    document.getElementById('shouldDelay').checked
   };
-
-  // Remove htmlBody key entirely if not needed (cleaner payload)
-  if (!isEditor) delete payload.htmlBody;
 
   // Step 1: kick off the job — server responds instantly with a jobId
   fetch('/sendGmail', {
@@ -178,14 +175,14 @@ function validate() {
     });
 }
 
-// ── Polls /jobStatus/:jobId every 10 s until done ────────────────────────────
+// ── Polls /jobStatus/:jobId rapidly every 1s until done ────────────────────────
 function pollJobStatus(jobId, submitBtn) {
   const MAX_WAIT_MS  = 8 * 60 * 1000; // 8 minutes hard ceiling
-  const INTERVAL_MS  = 10 * 1000;     // poll every 10 s
+  const INTERVAL_MS  = 1000;          // poll every 1 second (10x faster response!)
   const startedAt    = Date.now();
   let   dots         = 0;
 
-  const timerId = setInterval(async () => {
+  async function checkStatus() {
     // Hard timeout guard
     if (Date.now() - startedAt > MAX_WAIT_MS) {
       clearInterval(timerId);
@@ -194,7 +191,6 @@ function pollJobStatus(jobId, submitBtn) {
       return;
     }
 
-    // Animate the button so the user knows it's still working
     dots = (dots + 1) % 4;
     submitBtn.value = 'Sending' + '.'.repeat(dots + 1);
 
@@ -202,7 +198,12 @@ function pollJobStatus(jobId, submitBtn) {
       const r    = await fetch('/jobStatus/' + jobId);
       const data = await r.json();
 
-      if (data.status === 'pending') return; // still running — wait for next tick
+      if (data.status === 'pending') {
+        if (data.sent !== undefined && data.totalRequested) {
+          submitBtn.value = `Sending (${data.sent}/${data.totalRequested})...`;
+        }
+        return; // still running — wait for next tick
+      }
 
       // Job finished (done or error from server)
       clearInterval(timerId);
@@ -220,7 +221,11 @@ function pollJobStatus(jobId, submitBtn) {
       // Network blip — don't stop polling, just log
       console.warn('Poll error (will retry):', err.message);
     }
-  }, INTERVAL_MS);
+  }
+
+  // Initial immediate check after 600ms
+  setTimeout(checkStatus, 600);
+  const timerId = setInterval(checkStatus, INTERVAL_MS);
 
   function resetButton() {
     submitBtn.disabled = false;

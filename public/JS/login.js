@@ -38,8 +38,8 @@
       const u = usernameInput.value.trim();
       const p = passwordInput.value.trim();
 
-      usernameCount.textContent = `Length: ${u.length}/10`;
-      passwordCount.textContent = `Length: ${p.length}/16`;
+      usernameCount.textContent = `Length: ${u.length}`;
+      passwordCount.textContent = `Length: ${p.length}`;
     }
 
     usernameInput.addEventListener("input", updateCounts);
@@ -66,13 +66,13 @@
       passwordError.textContent = "";
       clearAlert();
 
-      if (username.length !== 10) {
-        usernameError.textContent = "Username must be exactly 10 characters.";
+      if (!username) {
+        usernameError.textContent = "Please enter your username.";
         return;
       }
 
-      if (password.length !== 16) {
-        passwordError.textContent = "Password must be exactly 16 characters.";
+      if (!password) {
+        passwordError.textContent = "Please enter your password.";
         return;
       }
 
